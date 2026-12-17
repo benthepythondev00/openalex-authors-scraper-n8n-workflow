@@ -1,0 +1,321 @@
+{
+  "name": "Monitor OpenAlex author profiles with Slack and Sheets",
+  "nodes": [
+    {
+      "name": "Start here",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -700,
+        -340
+      ],
+      "parameters": {
+        "width": 560,
+        "height": 360,
+        "content": "## Weekly OpenAlex researcher profile monitor\n\nRuns the [OpenAlex Authors Scraper](https://apify.com/benthepythondev/openalex-authors-scraper) Actor on a schedule for one or more search queries, compares each OpenAlex author profile with the previous run, and sends new profiles plus changed works counts, citation counts and concepts to Slack with optional Google Sheets rows.\n\n**Who it is for:** research offices, grant and partnership teams, recruiters, scientometrics analysts and developers who track researchers and citations over time.\n\n**How it works:** set your queries and result cap below, attach an Apify token, run once to seed the snapshot, then activate the schedule. The snapshot lives in n8n workflow static data, so no database is needed.\n\n**Requirements:** an Apify API token in the Header Auth credential named `Authorization: Bearer YOUR_APIFY_TOKEN`. Replace the Slack webhook and Google Sheet placeholders before activating.\n\nCosts come from Apify pay-per-event pricing on the Actor page. On 17 December 2026 the Store page listed the Actor from $2.00 per 1,000 results; on the Free plan a saved author costs $0.0025 plus $0.00005 per run start. Narrow `queries` and `maxResults` to keep runs small."
+      }
+    },
+    {
+      "name": "Configure monitoring",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -120,
+        -300
+      ],
+      "parameters": {
+        "width": 360,
+        "height": 230,
+        "content": "### 1. Configure monitoring\nEdit **Set monitoring settings**. Put comma-separated researcher names or OpenAlex search terms in `queries` such as `Jennifer Doudna, George Davey Smith` (maximum 20). `maxResults` caps the authors returned per query from 1 to 1000. Each query is sent as a separate Actor input to **Run OpenAlex Authors Scraper**."
+      }
+    },
+    {
+      "name": "Weekly schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -440,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "weeksInterval": 1,
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Set monitoring settings",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -180,
+        0
+      ],
+      "parameters": {
+        "mode": "manual",
+        "duplicateItem": false,
+        "assignments": {
+          "assignments": [
+            {
+              "id": "oam000000001",
+              "name": "queries",
+              "value": "Jennifer Doudna, George Davey Smith",
+              "type": "string"
+            },
+            {
+              "id": "oam000000002",
+              "name": "maxResults",
+              "value": 10,
+              "type": "number"
+            },
+            {
+              "id": "oam000000003",
+              "name": "slackWebhookUrl",
+              "value": "https://hooks.slack.com/services/REPLACE/WITH/YOUR/WEBHOOK",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "name": "Authorize Apify",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        160,
+        -300
+      ],
+      "parameters": {
+        "width": 340,
+        "height": 190,
+        "content": "### 2. Authorize Apify\nCreate an **HTTP Request** credential of type **Header Auth** with header name `Authorization` and value `Bearer YOUR_APIFY_TOKEN`. Select it on **Run OpenAlex Authors Scraper**. Never paste a token into the JSON export."
+      }
+    },
+    {
+      "name": "Split search queries",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        40,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const config = $('Set monitoring settings').first().json;\nconst raw = String(config.queries || '').split(/[\\n,]/).map((item) => item.trim()).filter(Boolean);\nconst seen = new Set();\nconst queries = raw.filter((query) => {\n  if (seen.has(query)) return false;\n  seen.add(query);\n  return true;\n});\nif (!queries.length) throw new Error('Set at least one search query in Set monitoring settings');\nif (queries.length > 20) throw new Error('At most 20 search queries per run');\nconst maxResults = Math.max(1, Math.min(1000, Number(config.maxResults) || 10));\nreturn queries.map((query) => ({\n  json: {\n    query,\n    maxResults,\n    slackWebhookUrl: String(config.slackWebhookUrl || ''),\n  },\n}));"
+      }
+    },
+    {
+      "name": "Run OpenAlex Authors Scraper",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/actors/benthepythondev~openalex-authors-scraper/run-sync-get-dataset-items?timeout=300&format=json&clean=true",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({ query: $json.query, maxResults: $json.maxResults }) }}",
+        "options": {
+          "timeout": 300000
+        }
+      }
+    },
+    {
+      "name": "Detect profile changes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        420,
+        -300
+      ],
+      "parameters": {
+        "width": 380,
+        "height": 240,
+        "content": "### 3. Detect profile changes\nThe Code node removes the Actor `no_results` marker, deduplicates authors by query and OpenAlex ID, and compares works count, citation count, concepts, country, ROR, homepage and display name with the stored snapshot. New and changed profiles are ranked by citation count. Removed authors are not reported because result caps can shift results. Stale state entries older than 90 days are pruned."
+      }
+    },
+    {
+      "name": "Detect author changes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const requests = $('Split search queries').all();\nconst items = $input.all();\nconst clean = (value) => value === null || value === undefined ? '' : String(value).trim();\nconst toIntOrNull = (value) => {\n  if (value === null || value === undefined || value === '') return null;\n  const n = Number(value);\n  return Number.isFinite(n) ? Math.trunc(n) : null;\n};\nconst asList = (value) => Array.isArray(value) ? value.map((item) => clean(item)).filter(Boolean) : [];\nconst rawRows = [];\nfor (let i = 0; i < items.length; i++) {\n  const entry = items[i].json;\n  const query = clean(requests[i] && requests[i].json ? requests[i].json.query : '');\n  let list = [];\n  if (Array.isArray(entry)) {\n    list = entry;\n  } else if (entry && Array.isArray(entry.items)) {\n    list = entry.items;\n  } else if (entry && Array.isArray(entry.data)) {\n    list = entry.data;\n  } else if (entry && typeof entry === 'object') {\n    list = [entry];\n  }\n  for (const row of list) {\n    if (row && typeof row === 'object') rawRows.push({ query, row });\n  }\n}\nconst candidates = new Map();\nfor (const { query, row } of rawRows) {\n  if (row.status === 'no_results') continue;\n  const openalexId = clean(row.openalex_id || row.id);\n  if (!openalexId) continue;\n  const search = clean(row.search) || query;\n  const author = {\n    openalex_id: openalexId,\n    display_name: clean(row.display_name),\n    display_name_alternatives: asList(row.display_name_alternatives),\n    works_count: toIntOrNull(row.works_count),\n    cited_by_count: toIntOrNull(row.cited_by_count),\n    country_code: clean(row.country_code),\n    ror: clean(row.ror),\n    homepage_url: clean(row.homepage_url),\n    concepts: asList(row.concepts).slice(0, 8),\n    source: clean(row.source) || 'OpenAlex Authors',\n    search,\n  };\n  const key = search + '||' + author.openalex_id;\n  if (!candidates.has(key)) candidates.set(key, author);\n}\nif (!candidates.size) return [];\nconst staticData = $getWorkflowStaticData('global');\nconst previous = staticData.openAlexAuthorsSeen && typeof staticData.openAlexAuthorsSeen === 'object' ? staticData.openAlexAuthorsSeen : {};\nconst next = { ...previous };\nconst now = new Date().toISOString();\nconst changes = [];\nconst fields = ['display_name', 'works_count', 'cited_by_count', 'country_code', 'ror', 'homepage_url', 'concepts'];\nfor (const [key, row] of candidates) {\n  const prev = previous[key];\n  if (!prev || typeof prev !== 'object') {\n    next[key] = { ...row, first_seen: now, last_seen: now };\n    changes.push({\n      ...row,\n      change_type: 'new',\n      changed_fields: [],\n      previous: {},\n      works_delta: 0,\n      cited_by_delta: 0,\n      first_seen: now,\n      last_seen: now,\n    });\n    continue;\n  }\n  const changed = [];\n  for (const field of fields) {\n    if (field === 'concepts') {\n      if (JSON.stringify(row.concepts) !== JSON.stringify(asList(prev.concepts))) changed.push(field);\n    } else if (field === 'works_count' || field === 'cited_by_count') {\n      const before = prev[field] === null || prev[field] === undefined ? null : toIntOrNull(prev[field]);\n      if (row[field] !== before) changed.push(field);\n    } else if (clean(row[field]) !== clean(prev[field])) {\n      changed.push(field);\n    }\n  }\n  const firstSeen = clean(prev.first_seen) || now;\n  if (!changed.length) {\n    next[key] = { ...prev, ...row, first_seen: firstSeen, last_seen: now };\n    continue;\n  }\n  const previousValues = {};\n  for (const field of changed) {\n    if (field === 'concepts') {\n      previousValues[field] = asList(prev.concepts);\n    } else if (field === 'works_count' || field === 'cited_by_count') {\n      previousValues[field] = prev[field] === null || prev[field] === undefined ? null : toIntOrNull(prev[field]);\n    } else {\n      previousValues[field] = clean(prev[field]);\n    }\n  }\n  const worksDelta = (row.works_count || 0) - (toIntOrNull(prev.works_count) || 0);\n  const citedDelta = (row.cited_by_count || 0) - (toIntOrNull(prev.cited_by_count) || 0);\n  next[key] = { ...row, first_seen: firstSeen, last_seen: now };\n  changes.push({\n    ...row,\n    change_type: 'updated',\n    changed_fields: changed,\n    previous: previousValues,\n    works_delta: worksDelta,\n    cited_by_delta: citedDelta,\n    first_seen: firstSeen,\n    last_seen: now,\n  });\n}\nconst cutoff = Date.now() - 90 * 24 * 60 * 60 * 1000;\nfor (const key of Object.keys(next)) {\n  const entry = next[key];\n  if (!entry || typeof entry !== 'object') continue;\n  const seen = Date.parse(clean(entry.last_seen));\n  if (Number.isFinite(seen) && seen < cutoff) delete next[key];\n}\nstaticData.openAlexAuthorsSeen = next;\nif (!changes.length) return [];\nchanges.sort((a, b) => {\n  if (a.change_type !== b.change_type) return a.change_type === 'new' ? -1 : 1;\n  const citedDiff = (b.cited_by_count || -1) - (a.cited_by_count || -1);\n  if (citedDiff !== 0) return citedDiff;\n  const nameDiff = clean(a.display_name).toLowerCase().localeCompare(clean(b.display_name).toLowerCase());\n  if (nameDiff !== 0) return nameDiff;\n  return clean(a.search).toLowerCase().localeCompare(clean(b.search).toLowerCase());\n});\nconst newCount = changes.filter((row) => row.change_type === 'new').length;\nconst updatedCount = changes.length - newCount;\nconst parts = [];\nif (newCount) parts.push(newCount + ' new');\nif (updatedCount) parts.push(updatedCount + ' updated');\nconst subject = 'OpenAlex author monitor: ' + parts.join(', ');\nconst lines = changes.map((row, index) => {\n  let status = row.change_type;\n  if (row.change_type === 'updated') {\n    const bits = [];\n    if (row.changed_fields.includes('works_count')) {\n      const before = row.previous.works_count === null || row.previous.works_count === undefined ? '?' : row.previous.works_count;\n      const after = row.works_count === null || row.works_count === undefined ? '?' : row.works_count;\n      bits.push('works_count ' + before + ' -> ' + after);\n    }\n    if (row.changed_fields.includes('cited_by_count')) {\n      const before = row.previous.cited_by_count === null || row.previous.cited_by_count === undefined ? '?' : row.previous.cited_by_count;\n      const after = row.cited_by_count === null || row.cited_by_count === undefined ? '?' : row.cited_by_count;\n      bits.push('cited_by_count ' + before + ' -> ' + after);\n    }\n    const others = row.changed_fields.filter((field) => field !== 'works_count' && field !== 'cited_by_count');\n    if (others.length) bits.push(others.join(', '));\n    status = 'updated: ' + bits.join('; ');\n  }\n  const meta = [];\n  if (row.search) meta.push('query ' + row.search);\n  meta.push((row.works_count || 0) + ' works');\n  meta.push((row.cited_by_count || 0) + ' citations');\n  if (row.country_code) meta.push(row.country_code);\n  const block = [(index + 1) + '. ' + (row.display_name || '?') + ' (' + status + ')', meta.join(' | ')];\n  if (row.concepts && row.concepts.length) block.push('concepts: ' + row.concepts.join(', '));\n  if (row.homepage_url) block.push(row.homepage_url);\n  block.push(row.openalex_id || '');\n  return block.join('\\n');\n});\nconst settings = $('Set monitoring settings').first().json;\nreturn [{\n  json: {\n    count: changes.length,\n    new_count: newCount,\n    updated_count: updatedCount,\n    subject,\n    digest: lines.join('\\n\\n') + '\\n\\nPowered by https://apify.com/benthepythondev/openalex-authors-scraper',\n    slackWebhookUrl: clean(settings.slackWebhookUrl),\n    authors: changes,\n  },\n}];"
+      }
+    },
+    {
+      "name": "Send Slack digest",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        -120
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.slackWebhookUrl }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"text\": {{ JSON.stringify($json.subject + '\\n\\n' + $json.digest) }}\n}",
+        "options": {
+          "timeout": 15000
+        }
+      }
+    },
+    {
+      "name": "Split author rows",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        720,
+        120
+      ],
+      "parameters": {
+        "fieldToSplitOut": "authors",
+        "options": {}
+      }
+    },
+    {
+      "name": "Append to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        980,
+        120
+      ],
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "OpenAlex Authors"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        },
+        "options": {}
+      }
+    },
+    {
+      "name": "Deliver the digest",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        720,
+        -300
+      ],
+      "parameters": {
+        "width": 340,
+        "height": 200,
+        "content": "### 4. Deliver the digest\nReplace the Slack webhook URL in **Set monitoring settings** and the Google Sheet ID on **Append to Google Sheets**. Both destinations receive the same new and changed researcher profiles. When a run finds no changes, the Code node returns no items and both delivery nodes are skipped."
+      }
+    }
+  ],
+  "connections": {
+    "Weekly schedule": {
+      "main": [
+        [
+          {
+            "node": "Set monitoring settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set monitoring settings": {
+      "main": [
+        [
+          {
+            "node": "Split search queries",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split search queries": {
+      "main": [
+        [
+          {
+            "node": "Run OpenAlex Authors Scraper",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run OpenAlex Authors Scraper": {
+      "main": [
+        [
+          {
+            "node": "Detect author changes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Detect author changes": {
+      "main": [
+        [
+          {
+            "node": "Send Slack digest",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Split author rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split author rows": {
+      "main": [
+        [
+          {
+            "node": "Append to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "openalex-author-profile-monitor-v1",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

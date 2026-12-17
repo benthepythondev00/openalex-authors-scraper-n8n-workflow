@@ -1,0 +1,57 @@
+name: OpenAlex Author Profile Monitor
+description: Run the OpenAlex Authors Scraper Apify Actor and save new or changed researcher profiles plus a plain-text digest.
+author: benthepythondev
+branding:
+  icon: users
+  color: blue
+inputs:
+  apify_token:
+    description: Apify API token with permission to run Actors.
+    required: true
+  queries:
+    description: Comma or newline separated researcher names or OpenAlex search terms, for example "Jennifer Doudna, George Davey Smith". Maximum 20 per run.
+    required: false
+    default: "Jennifer Doudna, George Davey Smith"
+  max_results:
+    description: Maximum OpenAlex author profiles requested per search query from 1 to 1000.
+    required: false
+    default: "10"
+  state_file:
+    description: JSON file storing the previous researcher profile snapshot so later runs report only changes. Leave empty to report every profile as new.
+    required: false
+    default: openalex-authors-state.json
+  output_path:
+    description: File path for the JSON array of new and changed researcher profiles.
+    required: false
+    default: openalex-authors.json
+outputs:
+  count:
+    description: Number of new and changed researcher profiles returned.
+    value: ${{ steps.run.outputs.count }}
+  new_count:
+    description: Number of researcher profiles seen for the first time.
+    value: ${{ steps.run.outputs.new_count }}
+  updated_count:
+    description: Number of researcher profiles whose works count, citation count, concepts or metadata changed since the previous run.
+    value: ${{ steps.run.outputs.updated_count }}
+  digest:
+    description: Plain-text digest of new and changed researcher profiles, ready for Slack or email.
+    value: ${{ steps.run.outputs.digest }}
+  output_path:
+    description: Path of the written JSON file.
+    value: ${{ steps.run.outputs.output_path }}
+runs:
+  using: composite
+  steps:
+    - id: run
+      shell: bash
+      env:
+        APIFY_TOKEN: ${{ inputs.apify_token }}
+        OPENALEX_QUERIES: ${{ inputs.queries }}
+        OPENALEX_MAX_RESULTS: ${{ inputs.max_results }}
+        OPENALEX_STATE_FILE: ${{ inputs.state_file }}
+      run: |
+        python3 "${{ github.action_path }}/scripts/run_openalex_authors.py" \
+          --output "${{ inputs.output_path }}" \
+          --state-file "${{ inputs.state_file }}" \
+          --github-output "$GITHUB_OUTPUT"

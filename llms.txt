@@ -1,0 +1,32 @@
+# OpenAlex Author Profile Monitor with n8n
+
+> Importable n8n workflow and GitHub Action that run the OpenAlex Authors Scraper Apify Actor for one or more search queries, compare each researcher profile with the previous run, and send new profiles plus works count, citation count and concept changes to Slack with optional Google Sheets rows.
+
+## Key facts
+
+- Workflow file: `workflows/openalex-author-profile-monitor.json`
+- Actor: https://apify.com/benthepythondev/openalex-authors-scraper
+- Business: apify, publisher benthepythondev
+- Purpose: monitor OpenAlex researcher profiles by name or search term and report new authors and metric changes across runs
+- Outputs: openalex_id, display_name, display_name_alternatives, works_count, cited_by_count, country_code, ror, homepage_url, concepts, search, source, change_type, changed_fields, previous, works_delta, cited_by_delta, first_seen, last_seen
+- Change detection: profiles keyed by search query and OpenAlex ID in n8n workflow static data or a JSON state file for the GitHub Action; entries unseen for 90 days are pruned; removed authors are not reported
+- Deliveries: Slack incoming webhook, Google Sheets append, or a JSON file from the GitHub Action
+- Credentials: one Apify API token in a Header Auth credential. No OpenAlex API key, login, proxy, database or LLM key.
+- Price: Apify pay-per-event billing on the Actor page. On 17 December 2026 the Store page listed the Actor from $2.00 per 1,000 results; Free plan event prices were $0.00005 per run start and $0.0025 per saved author.
+
+## Files
+
+- [README.md](https://github.com/benthepythondev00/openalex-authors-scraper-n8n-workflow/blob/main/README.md): setup, inputs, outputs, cost and FAQ
+- [openalex-author-profile-monitor.json](https://github.com/benthepythondev00/openalex-authors-scraper-n8n-workflow/blob/main/workflows/openalex-author-profile-monitor.json): importable n8n workflow
+- [action.yml](https://github.com/benthepythondev00/openalex-authors-scraper-n8n-workflow/blob/main/action.yml): composite GitHub Action
+- [run_openalex_authors.py](https://github.com/benthepythondev00/openalex-authors-scraper-n8n-workflow/blob/main/scripts/run_openalex_authors.py): standard-library Python runner
+- [real-run.json](https://github.com/benthepythondev00/openalex-authors-scraper-n8n-workflow/blob/main/examples/real-run.json): five real rows from the live Actor run on 17 December 2026
+
+## Links
+
+- OpenAlex Authors Scraper Actor: https://apify.com/benthepythondev/openalex-authors-scraper
+- Apify Actor runs API: https://docs.apify.com/api/v2/act-runs-post
+- n8n HTTP Request node: https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.httprequest/
+- GitHub Action metadata syntax: https://docs.github.com/en/actions/sharing-automations/creating-actions/metadata-syntax-for-github-actions
+- OpenAlex API reference: https://help.openalex.org/api/
+- OpenAlex access pricing and CC0 data: https://help.openalex.org/access/pricing/
